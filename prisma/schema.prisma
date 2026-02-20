@@ -1,0 +1,218 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+  engineType = "library"
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  accounts      Account[]
+  sessions      Session[]
+  cases         Case[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Settings
+  autoSendEnabled Boolean @default(false)
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+ 
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+ 
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+ 
+  @@id([provider, providerAccountId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+ 
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+ 
+  @@id([identifier, token])
+}
+
+// Case Management
+enum CaseType {
+  SPOTIFY_REFUND_POST_CANCELLATION
+  AMAZON_ORDER_DISPUTE
+}
+
+enum CaseStatus {
+  DRAFT
+  ACTIVE
+  RESOLVED
+}
+
+model Case {
+  id          String     @id @default(cuid())
+  userId      String
+  // serviceName String   // Removed in favor of strict CaseType
+  type        CaseType   @default(SPOTIFY_REFUND_POST_CANCELLATION)
+  status      CaseStatus @default(DRAFT)
+  escalationLevel Int        @default(0)
+  companyString String     @default("SPOTIFY")
+  playbookVersion String   @default("v1")
+  jurisdiction String?     // e.g. "UK", "EU", "US_CA"
+  description String?
+  internalDisputeType String? // e.g. "AMAZON_DNR"
+  caseMetadata Json?         // e.g. { orderId: "123", promisedDate: "2023..." }
+  isAutonomous Boolean @default(false) // Tier 2 Autonomy Toggle
+  outcome     CaseOutcome?
+  resolvedAt  DateTime?
+  firstOutboundAt DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  evidence    Evidence[]
+  messages    Message[]
+  ruleExecutions RuleExecution[]
+  feedback    Feedback?
+  
+  // Resolution Meta
+  primaryRuleId String?
+  outcomeRationale String?
+}
+
+enum EvidenceType {
+  IMAGE
+  PDF
+  OTHER
+}
+
+model Evidence {
+  id        String       @id @default(cuid())
+  caseId    String
+  fileName  String
+  fileUrl   String
+  fileType  EvidenceType
+  rawMimeType String? // Made optional to support existing records, but code will populate it
+  uploadedAt DateTime    @default(now())
+
+  case      Case         @relation(fields: [caseId], references: [id], onDelete: Cascade)
+}
+
+// Messaging
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageChannel {
+  EMAIL
+}
+
+model Message {
+  id          String           @id @default(cuid())
+  caseId      String
+  direction   MessageDirection
+  channel     MessageChannel
+  from        String
+  to          String
+  subject     String
+  body        String           @db.Text
+  sentAt      DateTime?        // For outbound
+  receivedAt  DateTime?        // For inbound
+  rawPayload  Json?            // Store full webhook payload for debugging
+  classification MessageClassification?
+  playbookAction PlaybookAction?
+  playbookRuleId String?
+  playbookVersion String?
+  usedAiSuggestion Boolean @default(false)
+  
+  // Autonomy Fields
+  isAutonomous Boolean @default(false)
+  autonomyReason String?
+  autonomyConfidenceScore Float?
+
+  // Legal Escalation
+  isLegalMode Boolean @default(false)
+  legalJurisdictionUsed String? // Audit trail of what laws were cited
+  
+  sentVia String? // e.g., OAUTH, SYSTEM, etc.
+  gmailMessageId String? @unique
+  gmailThreadId String?
+  // rawPayload already exists as Json? at line 142, reusing it.
+
+  createdAt   DateTime         @default(now())
+
+  case        Case             @relation(fields: [caseId], references: [id], onDelete: Cascade)
+}
+
+enum PlaybookAction {
+  ESCALATE
+  WAIT
+  ACCEPT_PARTIAL
+  PROVIDE_EVIDENCE
+  REITERATE_FACTS
+  NONE
+}
+
+enum MessageClassification {
+  REQUEST_INFO
+  POLICY_DENIAL
+  GENERIC_STALL
+  PARTIAL_REFUND
+  FULL_REFUND
+  OTHER
+}
+
+enum CaseOutcome {
+  FULL_REFUND
+  PARTIAL_REFUND
+  CREDIT
+  DENIED
+  ABANDONED
+}
+
+model RuleExecution {
+  id                    String       @id @default(cuid())
+  caseId                String
+  ruleId                String
+  firedAt               DateTime     @default(now())
+  escalationLevelAtFire Int
+  finalOutcome          CaseOutcome?
+  
+  case                  Case         @relation(fields: [caseId], references: [id], onDelete: Cascade)
+}
+
+model Feedback {
+  id        String   @id @default(cuid())
+  caseId    String   @unique
+  satisfied Boolean
+  note      String?
+  createdAt DateTime @default(now())
+
+  case      Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+}
